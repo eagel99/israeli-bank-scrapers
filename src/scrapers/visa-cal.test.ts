@@ -1,7 +1,12 @@
 import { SCRAPERS } from '../definitions';
 import { exportTransactions, extendAsyncTimeout, getTestsConfig, maybeTestCompanyAPI } from '../tests/tests-utils';
 import { LoginResults } from './base-scraper-with-browser';
-import VisaCalScraper from './visa-cal';
+import VisaCalScraper, {
+  getLoginError,
+  isAccountBlockedError,
+  isInvalidPasswordError,
+  waitForNavigationOrLoginError,
+} from './visa-cal';
 
 const COMPANY_ID = 'visaCal'; // TODO this property should be hard-coded in the provider
 const testsConfig = getTestsConfig();
@@ -50,5 +55,78 @@ describe('VisaCal legacy scraper', () => {
     // uncomment to test multiple accounts
     // expect(result?.accounts?.length).toEqual(2)
     exportTransactions(COMPANY_ID, result.accounts || []);
+  });
+});
+
+describe('VisaCal login errors', () => {
+  const never = new Promise<never>(() => {});
+
+  function createPage(errors: () => [server: string, field: string], navigation: Promise<unknown> = never) {
+    const frame = {
+      url: () => 'https://connect.cal-online.co.il/regular-login',
+      evaluate: () => Promise.resolve().then(errors),
+    };
+    return { frames: () => [frame], waitForNavigation: () => navigation } as any;
+  }
+
+  test.each([
+    ['a badly formatted username', ['', 'שם משתמש לא נכון'], true, false],
+    ['wrong credentials', ['שם המשתמש או הסיסמה שהוזנו שגויים, אפשר לנסות שוב', ''], true, false],
+    ['a blocked account', ['הכניסה למנוי נחסמה', ''], false, true],
+    ['any other server error', ['לצערנו לא ניתן לקבל שירות', ''], false, false],
+  ])('classifies %s', async (_, shown, invalidPassword, accountBlocked) => {
+    const error = await getLoginError(createPage(() => shown as [string, string]));
+
+    expect(error).not.toBeNull();
+    expect(isInvalidPasswordError(error)).toBe(invalidPassword);
+    expect(isAccountBlockedError(error)).toBe(accountBlocked);
+  });
+
+  test('reports no error for a clean form, a missing frame, or a frame that went away', async () => {
+    const detached = createPage(() => {
+      throw new Error('Attempted to use detached Frame');
+    });
+
+    expect(await getLoginError(createPage(() => ['', '']))).toBeNull();
+    expect(await getLoginError({ frames: () => [] } as any)).toBeNull();
+    expect(await getLoginError(detached)).toBeNull();
+    expect(isInvalidPasswordError(null)).toBe(false);
+    expect(isAccountBlockedError(null)).toBe(false);
+  });
+
+  test('stops waiting for the navigation when a login error appears', async () => {
+    let checks = 0;
+    const page = createPage(() => {
+      checks += 1;
+      return checks < 3 ? ['', ''] : ['הכניסה למנוי נחסמה', ''];
+    });
+
+    expect(await waitForNavigationOrLoginError(page, 1)).toEqual({ source: 'server', message: 'הכניסה למנוי נחסמה' });
+  });
+
+  test('returns null once the page navigated', async () => {
+    const navigation = new Promise(resolve => {
+      setTimeout(() => resolve(undefined), 10);
+    });
+
+    expect(
+      await waitForNavigationOrLoginError(
+        createPage(() => ['', ''], navigation),
+        1,
+      ),
+    ).toBeNull();
+  });
+
+  test('still fails with the navigation timeout when no error is shown', async () => {
+    const navigation = new Promise((_, reject) => {
+      setTimeout(() => reject(new Error('Navigation timeout')), 10);
+    });
+
+    await expect(
+      waitForNavigationOrLoginError(
+        createPage(() => ['', ''], navigation),
+        1,
+      ),
+    ).rejects.toThrow('Navigation timeout');
   });
 });

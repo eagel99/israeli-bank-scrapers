@@ -36,6 +36,11 @@ const PENDING_TRANSACTIONS_REQUEST_ENDPOINT =
 const SSO_AUTHORIZATION_REQUEST_ENDPOINT = 'https://connect.cal-online.co.il/col-rest/calconnect/authentication/SSO';
 
 const InvalidPasswordMessage = 'שם המשתמש או הסיסמה שהוזנו שגויים';
+const AccountBlockedMessage = 'הכניסה למנוי נחסמה';
+// The form validates the format of both fields and, when one is invalid, shows this error and sends nothing
+const FieldErrorSelector = 'regular-login mat-error';
+// Errors returned by the server: the "/error" page, and the older error line inside the form
+const ServerErrorSelector = '.err-desc, div.general-error > div';
 const ChangePasswordMessage = 'להחליף סיסמה';
 const ChangePasswordSubtitle = 'הגיע הזמן לסיסמה חדשה';
 const ChangePasswordUrl = '/change-password';
@@ -258,15 +263,65 @@ async function getLoginFrame(page: Page) {
   return frame;
 }
 
-async function hasInvalidPasswordError(page: Page) {
-  const frame = await getLoginFrame(page);
-  const errorFound = await elementPresentOnPage(frame, 'div.general-error > div');
-  const errorMessage = errorFound
-    ? await pageEval(frame, 'div.general-error > div', '', item => {
-        return (item as HTMLDivElement).innerText;
-      })
-    : '';
-  return errorMessage === InvalidPasswordMessage;
+export type LoginError = { source: 'field' | 'server'; message: string };
+
+export async function getLoginError(page: Page): Promise<LoginError | null> {
+  const frame = page.frames().find(f => f.url().includes('connect'));
+  if (!frame) {
+    return null;
+  }
+
+  try {
+    const [serverError, fieldError] = await frame.evaluate(
+      (...selectors) => selectors.map(selector => document.querySelector(selector)?.textContent?.trim() ?? ''),
+      ServerErrorSelector,
+      FieldErrorSelector,
+    );
+    if (serverError) {
+      return { source: 'server', message: serverError };
+    }
+    return fieldError ? { source: 'field', message: fieldError } : null;
+  } catch (e) {
+    // The frame goes away when the login succeeds and the main page navigates
+    debug('failed to check for a login error: %s', (e as Error).message);
+    return null;
+  }
+}
+
+export function isInvalidPasswordError(error: LoginError | null) {
+  return !!error && (error.source === 'field' || error.message.includes(InvalidPasswordMessage));
+}
+
+export function isAccountBlockedError(error: LoginError | null) {
+  return error?.source === 'server' && error.message.includes(AccountBlockedMessage);
+}
+
+/**
+ * A successful login navigates the main page, but a failed one only changes the login frame, so
+ * waiting for the navigation alone would end in a timeout that hides the reason.
+ * Returns the login error, or null once the page navigated.
+ */
+export async function waitForNavigationOrLoginError(page: Page, interval = 500): Promise<LoginError | null> {
+  const navigation = waitForNavigation(page).then(() => true);
+  // When a login error is found first, nobody waits for the navigation anymore
+  navigation.catch(() => {});
+
+  for (;;) {
+    const navigated = await Promise.race([
+      navigation,
+      new Promise<false>(resolve => {
+        setTimeout(() => resolve(false), interval);
+      }),
+    ]);
+    if (navigated) {
+      return null;
+    }
+
+    const error = await getLoginError(page);
+    if (error) {
+      return error;
+    }
+  }
 }
 
 async function hasChangePasswordForm(page: Page) {
@@ -326,10 +381,18 @@ function getPossibleLoginResults() {
         if (!page) {
           return false;
         }
-        return hasInvalidPasswordError(page);
+        return isInvalidPasswordError(await getLoginError(page));
       },
     ],
-    // [LoginResults.AccountBlocked]: [], // TODO add when reaching this scenario
+    [LoginResults.AccountBlocked]: [
+      async (options?: { page?: Page }) => {
+        const page = options?.page;
+        if (!page) {
+          return false;
+        }
+        return isAccountBlockedError(await getLoginError(page));
+      },
+    ],
     [LoginResults.ChangePassword]: [
       async (options?: { page?: Page }) => {
         const page = options?.page;
@@ -497,7 +560,11 @@ class VisaCalScraper extends BaseScraperWithBrowser<ScraperSpecificCredentials> 
       preAction: this.openLoginPopup,
       postAction: async () => {
         try {
-          await waitForNavigation(this.page);
+          const loginError = await waitForNavigationOrLoginError(this.page);
+          if (loginError) {
+            debug('login failed with a %s error: %s', loginError.source, loginError.message);
+            return;
+          }
           const currentUrl = await getCurrentUrl(this.page);
           if (currentUrl.endsWith('site-tutorial')) {
             await clickButton(this.page, 'button.btn-close');
