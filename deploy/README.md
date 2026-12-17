@@ -2,7 +2,7 @@
 
 This folder turns the library into a small service: a Docker image with Node and Chromium that scrapes your accounts on a daily schedule and writes the results to a folder on your pool.
 
-- `Dockerfile`: builds the library from this branch and adds Debian's Chromium, so it runs headless in the container.
+- `Dockerfile`: builds the library from this branch, downloads the Chrome version its Puppeteer release expects, and adds the system libraries Chrome needs, so it runs headless in the container.
 - `runner/run.js`: reads `accounts.json`, scrapes each account in turn, writes JSON and CSV, and logs a one-line summary per account. It never logs credentials and never writes them to the data folder.
 - `docker-compose.yml`: the app definition for TrueNAS (Apps > Install via YAML).
 - `accounts.example.json`: a template for your accounts file.
@@ -102,5 +102,7 @@ docker run --rm --shm-size=1g --user "$(id -u):$(id -g)" -v "$PWD/deploy/data:/d
 
 ## Notes
 
+- This branch is `master` plus the fix branches `fix/redact-sensitive-data`, `feat/puppeteer-25`, `fix/cal-login-errors-and-isracard-date`, `fix/leumi-transactions-page` and `fix/isracard-billing-year`.
+- The image uses Chrome for Testing at the version Puppeteer pins (downloaded at build time, x86-64 only). Debian's `chromium` is installed too; set `PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium` to use it instead.
 - Chromium runs with `--no-sandbox` because Docker's default seccomp profile blocks its sandbox. The container drops all capabilities instead. Set `CHROME_ARGS` to change the flags.
 - Bank sites change. When a scraper breaks, its fix lands in the library first; rebuild the image to pick it up.
