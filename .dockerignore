@@ -1,0 +1,12 @@
+.git
+.github
+.husky
+.claude
+node_modules
+lib
+coverage
+tests
+*.log
+.env
+deploy/accounts.json
+deploy/data

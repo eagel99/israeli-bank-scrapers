@@ -1,0 +1,31 @@
+{
+  "accounts": [
+    {
+      "name": "leumi",
+      "companyId": "leumi",
+      "credentials": {
+        "username": "${LEUMI_USERNAME}",
+        "password": "${LEUMI_PASSWORD}"
+      }
+    },
+    {
+      "name": "isracard",
+      "companyId": "isracard",
+      "daysBack": 60,
+      "credentials": {
+        "id": "REPLACE_ME",
+        "card6Digits": "REPLACE_ME",
+        "password": "REPLACE_ME"
+      }
+    },
+    {
+      "name": "max",
+      "companyId": "max",
+      "enabled": false,
+      "credentials": {
+        "username": "REPLACE_ME",
+        "password": "REPLACE_ME"
+      }
+    }
+  ]
+}

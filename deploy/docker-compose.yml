@@ -1,0 +1,42 @@
+# TrueNAS SCALE custom app (Apps > Discover Apps > Install via YAML).
+# Also works with plain `docker compose up -d` on any Docker host.
+#
+# Before installing:
+#   1. Build the image on the TrueNAS host (see deploy/README.md):
+#      sudo docker build -f deploy/Dockerfile -t israeli-bank-scrapers-runner:latest \
+#        https://github.com/eagel99/israeli-bank-scrapers.git#deploy/truenas-runner
+#   2. Create the two folders below and put accounts.json in the config folder.
+#   3. Change "tank" to the name of your pool.
+
+services:
+  bank-scrapers:
+    image: israeli-bank-scrapers-runner:latest
+    pull_policy: never            # the image is built locally, not pulled
+    container_name: bank-scrapers
+    restart: unless-stopped
+    user: "568:568"               # TrueNAS "apps" user; must be able to write the data folder
+    shm_size: 1gb                 # Chromium needs more shared memory than Docker's 64 MB default
+    init: false                   # the image already runs tini
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      TZ: Asia/Jerusalem
+      SCHEDULE: "06:00"           # daily run times, comma separated (e.g. "06:00,18:00"); "once" = run and exit
+      RUN_ON_START: "true"        # also run as soon as the app starts
+      DAYS_BACK: "30"             # how far back each run looks
+      KEEP_RUNS: "60"             # raw snapshots kept per account
+      SCREENSHOT_ON_FAILURE: "false"  # true saves a picture of the page when a scrape fails (may show account data)
+      # Credentials can live in accounts.json directly, or be referenced there as
+      # ${NAME} and set here. Values set here are stored in the TrueNAS app config.
+      # LEUMI_USERNAME: ""
+      # LEUMI_PASSWORD: ""
+    volumes:
+      - /mnt/tank/apps/bank-scrapers/config:/config:ro
+      - /mnt/tank/apps/bank-scrapers/data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"

@@ -129,6 +129,10 @@ The return value is a list of scraper metadata:
 }
 ```
 
+## Running on a schedule with Docker (TrueNAS SCALE)
+
+The [`deploy`](./deploy) folder has a Docker image that runs the scrapers every day and saves the transactions as CSV and JSON, plus a compose file to install it as a custom app on TrueNAS SCALE. See [deploy/README.md](./deploy/README.md) for the install steps.
+
 ## Advanced options
 
 ### ExternalBrowserOptions
